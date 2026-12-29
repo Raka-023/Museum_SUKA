@@ -1,0 +1,2024 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Etalase Museum Interaktif — Dashboard Konservasi IoT</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mqtt@5.17.0/dist/mqtt.min.js"></script>
+  <style>
+    :root {
+      --bg-canvas: #F6F4EF;
+      --bg-card: #FFFFFF;
+      --bg-subtle: #FAF8F4;
+      --border-hair: #E7E2D8;
+      --ink-primary: #1C1F24;
+      --ink-secondary: #5C616B;
+      --ink-muted: #767C87;
+      --accent-brass: #B47B2B;
+      --accent-brass-hover: #996620;
+    }
+
+    html, body {
+      background-color: var(--bg-canvas);
+      color: var(--ink-primary);
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .card-surface {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-hair);
+      box-shadow: 0 1px 2px rgba(28, 31, 36, 0.04);
+    }
+
+    .rgb-bezel {
+      position: relative;
+      width: 92px;
+      height: 92px;
+      border-radius: 9999px;
+      background: linear-gradient(145deg, #272B33, #14171C);
+      padding: 8px;
+      box-shadow:
+        inset 0 2px 4px rgba(255, 255, 255, 0.14),
+        0 8px 22px rgba(28, 31, 36, 0.12);
+      flex-shrink: 0;
+    }
+
+    .rgb-dome {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 9999px;
+      transition: background 180ms ease, box-shadow 180ms ease;
+    }
+
+    .rgb-dome::after {
+      content: "";
+      position: absolute;
+      top: 12px;
+      left: 16px;
+      width: 24px;
+      height: 14px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.25);
+      transform: rotate(-28deg);
+      filter: blur(1px);
+    }
+
+    /* STANDBY: Modul RGB padam untuk nol paparan cahaya */
+    .rgb-standby {
+      background: radial-gradient(circle at 38% 34%, #3B404A 0%, #1F232A 62%, #111318 100%);
+      box-shadow: inset 0 -4px 8px rgba(0, 0, 0, 0.45);
+    }
+
+    /* VIEWING: Putih adaptif menyala */
+    .rgb-viewing {
+      background: radial-gradient(circle at 38% 34%, #FFFFFF 0%, #F1EFEA 62%, #D4CFC5 100%);
+      box-shadow: 0 0 32px rgba(217, 179, 108, 0.65), 0 0 12px rgba(255, 255, 255, 0.9), inset 0 -4px 8px rgba(140, 128, 108, 0.22);
+      animation: softBreathe 2.2s ease-in-out infinite;
+    }
+
+    /* FLASH_ALERT: Merah kedip peringatan + buzzer */
+    .rgb-flash {
+      background: radial-gradient(circle at 38% 34%, #FCA5A5 0%, #DC2626 54%, #7F1D1D 100%);
+      box-shadow: 0 0 34px rgba(220, 38, 38, 0.78), inset 0 -4px 8px rgba(0, 0, 0, 0.3);
+      animation: flashBlink 300ms steps(2, start) infinite;
+    }
+
+    /* MAINTENANCE: Biru stabil */
+    .rgb-maintenance {
+      background: radial-gradient(circle at 38% 34%, #93C5FD 0%, #2563EB 56%, #1E3A8A 100%);
+      box-shadow: 0 0 28px rgba(37, 99, 235, 0.55), inset 0 -4px 8px rgba(0, 0, 0, 0.28);
+    }
+
+    @keyframes flashBlink {
+      0% {
+        opacity: 1;
+        box-shadow: 0 0 34px rgba(220, 38, 38, 0.85), inset 0 -4px 8px rgba(0, 0, 0, 0.25);
+      }
+      100% {
+        opacity: 0.22;
+        box-shadow: 0 0 4px rgba(220, 38, 38, 0.15), inset 0 -4px 8px rgba(0, 0, 0, 0.55);
+      }
+    }
+
+    @keyframes softBreathe {
+      0%, 100% {
+        box-shadow: 0 0 26px rgba(217, 179, 108, 0.52), 0 0 10px rgba(255, 255, 255, 0.85), inset 0 -4px 8px rgba(140, 128, 108, 0.2);
+      }
+      50% {
+        box-shadow: 0 0 38px rgba(217, 179, 108, 0.78), 0 0 16px rgba(255, 255, 255, 0.98), inset 0 -4px 8px rgba(140, 128, 108, 0.18);
+      }
+    }
+
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+
+    .dot-pulse {
+      animation: pulseDot 1.2s ease-in-out infinite;
+    }
+
+    .modal-backdrop {
+      background: rgba(28, 31, 36, 0.45);
+      backdrop-filter: blur(2px);
+    }
+
+    .log-scroll::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    .log-scroll::-webkit-scrollbar-track {
+      background: #FAF8F4;
+    }
+    .log-scroll::-webkit-scrollbar-thumb {
+      background: #D6CFC2;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Header -->
+  <header class="sticky top-0 z-30 border-b border-[#E7E2D8] bg-[#F6F4EF]/95 backdrop-blur">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-[#1C1F24] text-[#E6C58F] flex items-center justify-center flex-shrink-0 shadow-sm" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <path d="M5 19H19" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M7 19V11C7 8.23858 9.23858 6 12 6C14.7614 6 17 8.23858 17 11V19" stroke="currentColor" stroke-width="1.7"/>
+            <path d="M10 3.5H14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M12 6L9.5 14H14.5L12 6Z" fill="currentColor" fill-opacity="0.28"/>
+            <circle cx="12" cy="14.5" r="1.5" fill="currentColor"/>
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-base sm:text-lg font-semibold tracking-tight text-[#1C1F24] truncate">
+            Etalase Museum Interaktif
+          </h1>
+          <p class="text-xs text-[#5C616B] truncate">
+            Dashboard Konservasi Preventif · Uno + ESP32 MQTT
+          </p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 sm:gap-2.5">
+        <!-- Connection Badge -->
+        <div
+          id="badge-conn"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]"
+          role="status"
+          aria-live="polite"
+        >
+          <span id="badge-conn-dot" class="w-2 h-2 rounded-full bg-[#2563EB] dot-pulse"></span>
+          <span id="badge-conn-text">Menghubungkan...</span>
+        </div>
+
+        <!-- Reconnect Button -->
+        <button
+          type="button"
+          id="btn-reconnect"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white text-[#1C1F24] border border-[#DED7C9] hover:border-[#B47B2B] hover:text-[#8B5D1E] transition-colors"
+          aria-label="Hubungkan ulang ke broker MQTT"
+        >
+          <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+          <span>Hubungkan Ulang</span>
+        </button>
+
+        <!-- Settings Button -->
+        <button
+          type="button"
+          id="btn-open-settings"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#1C1F24] text-white hover:bg-[#313640] transition-colors"
+          aria-label="Buka pengaturan MQTT"
+        >
+          <i data-lucide="settings-2" class="w-3.5 h-3.5"></i>
+          <span>MQTT</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5">
+
+    <!-- Connection Banner (shown only if MQTT fails or disconnected) -->
+    <section
+      id="conn-alert"
+      class="hidden rounded-2xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+      role="alert"
+    >
+      <div class="flex items-start sm:items-center gap-2.5">
+        <i data-lucide="wifi-off" class="w-4 h-4 text-[#DC2626] flex-shrink-0 mt-0.5 sm:mt-0"></i>
+        <p id="conn-alert-text" class="text-xs text-[#7F1D1D]">
+          Koneksi MQTT belum tersambung. Pastikan file ini dibuka langsung di browser dengan internet aktif, lalu klik Hubungkan Ulang.
+        </p>
+      </div>
+      <button
+        type="button"
+        id="btn-alert-retry"
+        class="self-start sm:self-auto px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#DC2626] text-white hover:bg-[#B91C1C] transition-colors flex-shrink-0"
+      >
+        Coba Lagi
+      </button>
+    </section>
+
+    <!-- Hero Display State & RGB Mirror -->
+    <section class="card-surface rounded-2xl p-5 sm:p-6">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+        <!-- RGB LED Mirror + Active State -->
+        <div class="lg:col-span-7 flex flex-col sm:flex-row items-start sm:items-center gap-5">
+          <div class="rgb-bezel" title="Cerminan warna Modul RGB (Sorot Putih &amp; Indikator)">
+            <div id="rgb-dome" class="rgb-dome rgb-standby"></div>
+          </div>
+
+          <div class="space-y-2 min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-[11px] font-semibold uppercase tracking-wider text-[#767C87]">
+                Status Etalase · Modul RGB (D5/D6/D9)
+              </span>
+              <span
+                id="hero-rgb-code"
+                class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-[#F2EFE9] text-[#454A54] border border-[#E4DDD0]"
+              >
+                RGB(0, 0, 0) · Padam (Nol Paparan)
+              </span>
+            </div>
+
+            <div class="flex flex-wrap items-baseline gap-3">
+              <h2 id="hero-state-name" class="text-2xl sm:text-3xl font-bold tracking-tight text-[#1C1F24]">
+                STANDBY
+              </h2>
+              <span
+                id="hero-buzzer-pill"
+                class="hidden inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#FEF2F2] text-[#991B1B] border border-[#FECACA]"
+              >
+                <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
+                <span>Buzzer D8 · 2× Beep</span>
+              </span>
+            </div>
+
+            <p id="hero-state-desc" class="text-sm text-[#5C616B] leading-relaxed">
+              Etalase siaga tanpa paparan cahaya. Sorot putih padam (0,0,0) dan baseline LDR beradaptasi perlahan.
+            </p>
+
+            <!-- Priority strip -->
+            <div class="pt-1 flex flex-wrap items-center gap-1.5" aria-label="Urutan prioritas state">
+              <span data-prio="MAINTENANCE" class="prio-chip text-[11px] font-medium px-2 py-0.5 rounded-md border border-[#E7E2D8] text-[#767C87] bg-[#FAF8F4]">1. MAINTENANCE</span>
+              <span data-prio="FLASH_ALERT" class="prio-chip text-[11px] font-medium px-2 py-0.5 rounded-md border border-[#E7E2D8] text-[#767C87] bg-[#FAF8F4]">2. FLASH_ALERT</span>
+              <span data-prio="VIEWING" class="prio-chip text-[11px] font-medium px-2 py-0.5 rounded-md border border-[#E7E2D8] text-[#767C87] bg-[#FAF8F4]">3. VIEWING</span>
+              <span data-prio="STANDBY" class="prio-chip text-[11px] font-semibold px-2 py-0.5 rounded-md border border-[#4B5563] text-[#1F2937] bg-[#F3F4F6]">4. STANDBY</span>
+            </div>
+
+            <p class="text-[11px] text-[#767C87] pt-0.5">
+              Status lingkungan DHT22 (<span class="font-mono">env</span>) berjalan paralel di kartu kurator dan tidak mengubah lampu RGB atau buzzer.
+            </p>
+          </div>
+        </div>
+
+        <!-- Right Hardware Snapshot Box -->
+        <div class="lg:col-span-5 rounded-xl bg-[#FAF8F4] border border-[#E7E2D8] p-4 space-y-3.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-medium text-[#5C616B] flex items-center gap-1.5">
+              <i data-lucide="cpu" class="w-3.5 h-3.5 text-[#767C87]"></i>
+              Gateway ESP32 (LWT)
+            </span>
+            <span
+              id="badge-gateway"
+              class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#F3F4F6] text-[#4B5563] border border-[#D1D5DB]"
+            >
+              <span id="badge-gateway-dot" class="w-1.5 h-1.5 rounded-full bg-[#6B7280]"></span>
+              <span id="badge-gateway-text">Menunggu</span>
+            </span>
+          </div>
+
+          <div class="space-y-1.5 pt-1 border-t border-[#ECE7DD]">
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <span class="font-medium text-[#5C616B] flex items-center gap-1.5">
+                <i data-lucide="sun" class="w-3.5 h-3.5 text-[#B47B2B]"></i>
+                Sorot Putih Adaptif (RGB)
+              </span>
+              <span id="hero-spot-text" class="font-semibold tabular-nums text-[#1C1F24]">
+                0 / 255 · 0%
+              </span>
+            </div>
+            <div class="w-full h-2.5 rounded-full bg-[#EAE4D9] overflow-hidden">
+              <div
+                id="hero-spot-bar"
+                class="h-full rounded-full transition-all duration-300"
+                style="width: 0%; background: linear-gradient(90deg, #C8923A, #E7B963);"
+              ></div>
+            </div>
+            <div class="flex items-center justify-between text-[11px] text-[#767C87]">
+              <span>Target adaptif dari baseline</span>
+              <span id="hero-spot-tier" class="font-medium text-[#5C616B] tabular-nums">Menunggu data</span>
+            </div>
+          </div>
+
+          <div class="pt-2 border-t border-[#ECE7DD] grid grid-cols-2 gap-3 text-xs">
+            <div class="min-w-0">
+              <p class="text-[11px] text-[#767C87]">Pembaruan terakhir</p>
+              <p id="hero-last-update" class="font-medium text-[#1C1F24] tabular-nums truncate">Belum ada data</p>
+            </div>
+            <div class="min-w-0 text-right">
+              <p class="text-[11px] text-[#767C87]">Prefix topik</p>
+              <p id="hero-topic-label" class="font-mono text-[11px] font-medium text-[#1C1F24] truncate">raka/museum/etalase1</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4 Symmetric KPI Cards -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4" aria-label="Ringkasan sensor dan counter">
+      <!-- Suhu Mikro -->
+      <article class="card-surface rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-3">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-[#5C616B] flex items-center gap-1.5">
+            <i data-lucide="thermometer" class="w-4 h-4 text-[#C2592B]"></i>
+            Suhu Mikro (DHT22)
+          </span>
+          <span
+            id="badge-env-temp"
+            class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F3F4F6] text-[#4B5563] border border-[#E5E7EB]"
+          >
+            --
+          </span>
+        </div>
+        <div>
+          <p id="kpi-temp" class="text-3xl font-bold tracking-tight text-[#1C1F24] tabular-nums">
+            -- °C
+          </p>
+          <p id="kpi-temp-sub" class="text-xs text-[#767C87] mt-1">
+            Ambang 29 / 32 °C · Pin D4
+          </p>
+        </div>
+        <div class="w-full h-1.5 rounded-full bg-[#EFECE5] overflow-hidden">
+          <div id="bar-temp" class="h-full rounded-full bg-[#C2592B] transition-all duration-300" style="width: 0%;"></div>
+        </div>
+      </article>
+
+      <!-- Kelembaban -->
+      <article class="card-surface rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-3">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-[#5C616B] flex items-center gap-1.5">
+            <i data-lucide="droplets" class="w-4 h-4 text-[#1D6F72]"></i>
+            Kelembaban (DHT22)
+          </span>
+          <span
+            id="badge-env-hum"
+            class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F3F4F6] text-[#4B5563] border border-[#E5E7EB]"
+          >
+            --
+          </span>
+        </div>
+        <div>
+          <p id="kpi-hum" class="text-3xl font-bold tracking-tight text-[#1C1F24] tabular-nums">
+            -- %
+          </p>
+          <p id="kpi-hum-sub" class="text-xs text-[#767C87] mt-1">
+            Ambang 88 / 92% · Preset Tes Kamar
+          </p>
+        </div>
+        <div class="w-full h-1.5 rounded-full bg-[#EFECE5] overflow-hidden">
+          <div id="bar-hum" class="h-full rounded-full bg-[#1D6F72] transition-all duration-300" style="width: 0%;"></div>
+        </div>
+      </article>
+
+      <!-- Minat Pengunjung -->
+      <article class="card-surface rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-3">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-[#5C616B] flex items-center gap-1.5">
+            <i data-lucide="eye" class="w-4 h-4 text-[#B47B2B]"></i>
+            Minat Pengunjung
+          </span>
+          <span
+            id="kpi-ir-guard"
+            class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#F4F1EA] text-[#5C616B] border border-[#E5DEC9]"
+          >
+            Siap
+          </span>
+        </div>
+        <div>
+          <p id="kpi-views" class="text-3xl font-bold tracking-tight text-[#1C1F24] tabular-nums">
+            0
+          </p>
+          <p id="kpi-views-sub" class="text-xs text-[#767C87] mt-1">
+            IR KY-032 (A1) · 10 dtk / sesi
+          </p>
+        </div>
+        <div class="w-full h-1.5 rounded-full bg-[#EFECE5] overflow-hidden" title="Indikator sesi viewing aktif">
+          <div id="bar-view" class="h-full rounded-full bg-[#B47B2B] transition-all duration-300" style="width: 0%;"></div>
+        </div>
+      </article>
+
+      <!-- Deteksi Flash -->
+      <article id="card-flash" class="card-surface rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-3 transition-colors">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-[#5C616B] flex items-center gap-1.5">
+            <i data-lucide="camera-off" class="w-4 h-4 text-[#B91C1C]"></i>
+            Deteksi Flash Kamera
+          </span>
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-mono font-medium bg-[#F4F1EA] text-[#5C616B] border border-[#E5DEC9]">
+            flashes
+          </span>
+        </div>
+        <div>
+          <p id="kpi-flashes" class="text-3xl font-bold tracking-tight text-[#1C1F24] tabular-nums">
+            0
+          </p>
+          <p id="kpi-ldr-sub" class="text-xs text-[#767C87] mt-1 tabular-nums">
+            LDR (A0) · Menunggu data
+          </p>
+        </div>
+        <div class="relative w-full h-1.5 rounded-full bg-[#EFECE5]" title="Skala kecerahan terbalik: kiri gelap (1023), kanan terang (0)">
+          <div id="bar-light" class="h-full rounded-full bg-[#B47B2B] transition-all duration-200" style="width: 0%;"></div>
+          <span
+            id="marker-base"
+            class="hidden absolute top-[-3px] w-0.5 h-3 bg-[#1C1F24] rounded-full transition-all duration-300"
+            style="left: 0%;"
+            title="Posisi baseline LDR"
+          ></span>
+        </div>
+      </article>
+    </section>
+
+    <!-- Chart + Curator Control Grid -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+      <!-- Telemetry Chart -->
+      <div class="lg:col-span-7 xl:col-span-8 card-surface rounded-2xl p-5 flex flex-col justify-between gap-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-sm sm:text-base font-semibold text-[#1C1F24]">Grafik Telemetri</h3>
+            <p id="chart-sample-count" class="text-xs text-[#767C87] tabular-nums">0 / 30 sampel terakhir</p>
+          </div>
+          <div class="inline-flex rounded-xl bg-[#F2EFE9] p-1 border border-[#E4DDD0]" role="tablist" aria-label="Pilih grafik sensor">
+            <button
+              type="button"
+              id="tab-chart-env"
+              role="tab"
+              aria-selected="true"
+              class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-white text-[#1C1F24] shadow-sm transition-all"
+            >
+              Suhu &amp; Kelembaban
+            </button>
+            <button
+              type="button"
+              id="tab-chart-light"
+              role="tab"
+              aria-selected="false"
+              class="px-3 py-1.5 text-xs font-semibold rounded-lg text-[#5C616B] hover:text-[#1C1F24] transition-all"
+            >
+              Cahaya LDR &amp; Sorot
+            </button>
+          </div>
+        </div>
+
+        <div class="relative h-72 w-full">
+          <canvas id="telemetry-chart"></canvas>
+          <div id="chart-fallback" class="hidden absolute inset-0 flex items-center justify-center rounded-xl bg-[#FAF8F4] border border-dashed border-[#DED7C9] text-xs text-[#5C616B] px-4 text-center">
+            Grafik belum dapat dimuat karena pustaka Chart.js tidak tersedia saat offline. Nilai sensor tetap diperbarui pada kartu di atas.
+          </div>
+        </div>
+
+        <p id="chart-footnote" class="text-[11px] text-[#767C87]">
+          Evaluasi status <span class="font-mono">env</span> memakai histeresis 1,0 °C dan 3,0% RH agar alarm tidak berkedip di sekitar ambang batas.
+        </p>
+      </div>
+
+      <!-- Curator Control Panel -->
+      <aside class="lg:col-span-5 xl:col-span-4 card-surface rounded-2xl p-5 flex flex-col justify-between gap-4">
+        <div class="space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm sm:text-base font-semibold text-[#1C1F24]">Perintah Kurator</h3>
+              <p class="text-xs text-[#767C87]">Kontrol jarak jauh via topik <span class="font-mono">/cmd</span></p>
+            </div>
+            <span
+              id="badge-curator-lock"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#F3F4F6] text-[#4B5563] border border-[#E5E7EB]"
+            >
+              <span id="badge-curator-dot" class="w-1.5 h-1.5 rounded-full bg-[#6B7280]"></span>
+              <span id="badge-curator-text">Mode Normal</span>
+            </span>
+          </div>
+
+          <!-- PIN & Maintenance Toggle -->
+          <div class="rounded-xl bg-[#FAF8F4] border border-[#E7E2D8] p-3.5 space-y-2.5">
+            <label for="input-pin" class="block text-xs font-medium text-[#454A54]">
+              PIN Maintenance
+            </label>
+            <div class="relative">
+              <input
+                id="input-pin"
+                type="password"
+                value="1234"
+                maxlength="16"
+                autocomplete="off"
+                placeholder="Masukkan PIN"
+                class="w-full rounded-xl border border-[#DAD2C4] bg-white pl-3 pr-9 py-2 text-sm font-mono text-[#1C1F24] focus:outline-none focus:border-[#B47B2B] focus:ring-2 focus:ring-[#B47B2B]/20"
+              />
+              <button
+                type="button"
+                id="btn-toggle-pin"
+                class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#767C87] hover:text-[#1C1F24]"
+                aria-label="Tampilkan atau sembunyikan PIN"
+              >
+                <i data-lucide="eye" class="w-4 h-4"></i>
+              </button>
+            </div>
+            <button
+              type="button"
+              id="btn-maint-toggle"
+              class="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-white bg-[#B47B2B] hover:bg-[#996620] transition-colors shadow-sm"
+            >
+              <i data-lucide="shield-check" class="w-4 h-4"></i>
+              <span id="btn-maint-label">Masuk Maintenance</span>
+            </button>
+          </div>
+
+          <!-- 2x2 Action Grid -->
+          <div class="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              id="btn-cmd-lamp"
+              class="maint-action flex flex-col items-start gap-1 rounded-xl border border-[#E4DDD0] bg-white px-3 py-2.5 text-left hover:border-[#B47B2B] transition-colors"
+            >
+              <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1C1F24]">
+                <i data-lucide="lightbulb" class="w-3.5 h-3.5 text-[#B47B2B]"></i>
+                Toggle Sorot
+              </span>
+              <span class="text-[11px] text-[#767C87] font-mono">LAMP · MAINT</span>
+            </button>
+
+            <button
+              type="button"
+              id="btn-cmd-cal"
+              class="maint-action flex flex-col items-start gap-1 rounded-xl border border-[#E4DDD0] bg-white px-3 py-2.5 text-left hover:border-[#B47B2B] transition-colors"
+            >
+              <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1C1F24]">
+                <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 text-[#1D6F72]"></i>
+                Kalibrasi LDR
+              </span>
+              <span class="text-[11px] text-[#767C87] font-mono">CAL · MAINT</span>
+            </button>
+
+            <button
+              type="button"
+              id="btn-cmd-reset"
+              class="maint-action flex flex-col items-start gap-1 rounded-xl border border-[#EDD3D3] bg-white px-3 py-2.5 text-left hover:border-[#DC2626] hover:bg-[#FEF2F2]/60 transition-colors"
+            >
+              <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#991B1B]">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5 text-[#DC2626]"></i>
+                Reset Counter
+              </span>
+              <span class="text-[11px] text-[#9A6B6B] font-mono">RESET · MAINT</span>
+            </button>
+
+            <button
+              type="button"
+              id="btn-cmd-status"
+              class="flex flex-col items-start gap-1 rounded-xl border border-[#E4DDD0] bg-white px-3 py-2.5 text-left hover:border-[#1C1F24] transition-colors"
+            >
+              <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1C1F24]">
+                <i data-lucide="activity" class="w-3.5 h-3.5 text-[#374151]"></i>
+                Cek Status
+              </span>
+              <span class="text-[11px] text-[#767C87] font-mono">STATUS · bebas</span>
+            </button>
+          </div>
+
+          <!-- Raw Command Form -->
+          <form id="form-custom-cmd" class="flex items-center gap-2">
+            <label for="input-custom-cmd" class="sr-only">Perintah manual</label>
+            <input
+              id="input-custom-cmd"
+              type="text"
+              maxlength="48"
+              placeholder="Perintah manual, mis. STATUS atau IR"
+              class="flex-1 min-w-0 rounded-xl border border-[#DAD2C4] bg-white px-3 py-2 text-xs font-mono text-[#1C1F24] focus:outline-none focus:border-[#B47B2B] focus:ring-2 focus:ring-[#B47B2B]/20"
+            />
+            <button
+              type="submit"
+              class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#1C1F24] text-white hover:bg-[#313640] transition-colors flex-shrink-0"
+            >
+              Kirim
+            </button>
+          </form>
+        </div>
+
+        <!-- Last Reply Box -->
+        <div class="rounded-xl bg-[#181B20] text-[#E8E6E1] px-3.5 py-2.5 space-y-1">
+          <div class="flex items-center justify-between text-[10px] uppercase tracking-wider text-[#9CA3AF]">
+            <span>Balasan Terakhir Uno</span>
+            <span id="uno-reply-time" class="tabular-nums font-mono">—</span>
+          </div>
+          <p id="uno-reply-text" class="text-xs font-mono text-[#D6D3CD] break-words">
+            Menunggu perintah atau balasan dari topik /reply...
+          </p>
+        </div>
+      </aside>
+    </section>
+
+    <!-- Full-Width Event Log -->
+    <section class="card-surface rounded-2xl p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <h3 class="text-sm sm:text-base font-semibold text-[#1C1F24]">Log Event</h3>
+          <span id="log-count" class="px-2 py-0.5 rounded-full text-xs font-semibold tabular-nums bg-[#F2EFE9] text-[#5C616B]">
+            0
+          </span>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            id="btn-export-csv"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white text-[#1C1F24] border border-[#DED7C9] hover:border-[#B47B2B] transition-colors"
+          >
+            <i data-lucide="download" class="w-3.5 h-3.5"></i>
+            <span>Ekspor CSV</span>
+          </button>
+          <button
+            type="button"
+            id="btn-clear-log"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white text-[#5C616B] border border-[#DED7C9] hover:border-[#DC2626] hover:text-[#991B1B] transition-colors"
+          >
+            <i data-lucide="eraser" class="w-3.5 h-3.5"></i>
+            <span>Bersihkan Log</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Filter Chips -->
+      <div id="log-filters" class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter kategori log">
+        <button type="button" data-filter="all" class="log-filter-btn px-3 py-1 rounded-full text-xs font-semibold bg-[#1C1F24] text-white border border-[#1C1F24]">Semua</button>
+        <button type="button" data-filter="view" class="log-filter-btn px-3 py-1 rounded-full text-xs font-medium bg-[#FAF8F4] text-[#5C616B] border border-[#E4DDD0] hover:border-[#B47B2B]">Pengunjung</button>
+        <button type="button" data-filter="flash" class="log-filter-btn px-3 py-1 rounded-full text-xs font-medium bg-[#FAF8F4] text-[#5C616B] border border-[#E4DDD0] hover:border-[#DC2626]">Flash</button>
+        <button type="button" data-filter="env" class="log-filter-btn px-3 py-1 rounded-full text-xs font-medium bg-[#FAF8F4] text-[#5C616B] border border-[#E4DDD0] hover:border-[#1D6F72]">Lingkungan</button>
+        <button type="button" data-filter="curator" class="log-filter-btn px-3 py-1 rounded-full text-xs font-medium bg-[#FAF8F4] text-[#5C616B] border border-[#E4DDD0] hover:border-[#2563EB]">Kurator</button>
+      </div>
+
+      <!-- Log Table -->
+      <div class="log-scroll max-h-80 overflow-y-auto overflow-x-auto rounded-xl border border-[#ECE7DD]">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead class="sticky top-0 bg-[#FAF8F4] text-[#5C616B] border-b border-[#E7E2D8]">
+            <tr>
+              <th class="py-2.5 px-3.5 font-semibold whitespace-nowrap">Waktu</th>
+              <th class="py-2.5 px-3.5 font-semibold whitespace-nowrap">Sumber</th>
+              <th class="py-2.5 px-3.5 font-semibold whitespace-nowrap">Kategori</th>
+              <th class="py-2.5 px-3.5 font-semibold whitespace-nowrap">Event</th>
+              <th class="py-2.5 px-3.5 font-semibold">Detail</th>
+            </tr>
+          </thead>
+          <tbody id="log-tbody" class="divide-y divide-[#F0ECE4] bg-white">
+          </tbody>
+        </table>
+        <div id="log-empty" class="py-10 px-4 text-center bg-white">
+          <p class="text-sm font-medium text-[#454A54]">Belum ada event tercatat</p>
+          <p class="text-xs text-[#767C87] mt-1">
+            Event otomatis muncul saat ada pengunjung (IR A1), deteksi flash (LDR A0), perubahan status DHT22, atau perintah kurator.
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MQTT Settings Modal -->
+  <div
+    id="modal-settings"
+    class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="modal-settings-title"
+  >
+    <div class="bg-white border border-[#E7E2D8] rounded-2xl shadow-xl w-full max-w-lg overflow-hidden">
+      <div class="px-5 py-4 border-b border-[#ECE7DD] flex items-center justify-between">
+        <h2 id="modal-settings-title" class="text-base font-semibold text-[#1C1F24]">Pengaturan MQTT &amp; Ambang DHT22</h2>
+        <button type="button" id="btn-close-settings" class="text-[#767C87] hover:text-[#1C1F24]" aria-label="Tutup pengaturan">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form id="form-settings" class="p-5 space-y-4">
+        <div class="space-y-1.5">
+          <label for="input-broker-url" class="block text-xs font-semibold text-[#374151]">
+            URL Broker MQTT (WSS / WebSocket Aman)
+          </label>
+          <input
+            id="input-broker-url"
+            type="text"
+            required
+            class="w-full rounded-xl border border-[#DAD2C4] px-3 py-2 text-xs font-mono text-[#1C1F24] focus:outline-none focus:border-[#B47B2B] focus:ring-2 focus:ring-[#B47B2B]/20"
+            placeholder="wss://broker.emqx.io:8084/mqtt"
+          />
+          <p class="text-[11px] text-[#767C87]">
+            Default memakai broker publik <span class="font-mono">broker.emqx.io</span> port WSS 8084 (hindari PIN/kata sandi sensitif).
+          </p>
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="input-topic-prefix" class="block text-xs font-semibold text-[#374151]">
+            Prefix Topik MQTT
+          </label>
+          <input
+            id="input-topic-prefix"
+            type="text"
+            required
+            class="w-full rounded-xl border border-[#DAD2C4] px-3 py-2 text-xs font-mono text-[#1C1F24] focus:outline-none focus:border-[#B47B2B] focus:ring-2 focus:ring-[#B47B2B]/20"
+            placeholder="raka/museum/etalase1"
+          />
+          <div id="topic-preview" class="rounded-xl bg-[#FAF8F4] border border-[#E7E2D8] p-2.5 text-[11px] font-mono text-[#5C616B] space-y-0.5 break-all">
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <span class="block text-xs font-semibold text-[#374151]">Label Referensi Ambang DHT22</span>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label class="cursor-pointer flex items-start gap-2.5 rounded-xl border border-[#DAD2C4] p-3 hover:border-[#B47B2B]">
+              <input type="radio" name="preset" value="room" class="mt-0.5 accent-[#B47B2B]" />
+              <div>
+                <p class="text-xs font-semibold text-[#1C1F24]">Tes Kamar</p>
+                <p class="text-[11px] text-[#5C616B] tabular-nums">29 / 32 °C · 88 / 92% RH</p>
+              </div>
+            </label>
+            <label class="cursor-pointer flex items-start gap-2.5 rounded-xl border border-[#DAD2C4] p-3 hover:border-[#B47B2B]">
+              <input type="radio" name="preset" value="museum" class="mt-0.5 accent-[#B47B2B]" />
+              <div>
+                <p class="text-xs font-semibold text-[#1C1F24]">Ruang AC Museum</p>
+                <p class="text-[11px] text-[#5C616B] tabular-nums">28 / 32 °C · 65 / 75% RH</p>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="pt-2 border-t border-[#ECE7DD] flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            id="btn-reset-settings"
+            class="text-xs font-medium text-[#5C616B] hover:text-[#1C1F24] underline underline-offset-2"
+          >
+            Kembalikan Default
+          </button>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              id="btn-cancel-settings"
+              class="px-3.5 py-2 rounded-xl text-xs font-semibold border border-[#DAD2C4] text-[#374151] hover:bg-[#FAF8F4]"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              class="px-4 py-2 rounded-xl text-xs font-semibold bg-[#B47B2B] text-white hover:bg-[#996620]"
+            >
+              Simpan &amp; Hubungkan
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Reset Counter Confirmation Modal -->
+  <div
+    id="modal-reset"
+    class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-4"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="modal-reset-title"
+  >
+    <div class="bg-white border border-[#E7E2D8] rounded-2xl shadow-xl w-full max-w-sm p-5 space-y-4">
+      <div class="flex items-start gap-3">
+        <span class="w-9 h-9 rounded-xl bg-[#FEF2F2] text-[#DC2626] flex items-center justify-center flex-shrink-0">
+          <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+        </span>
+        <div>
+          <h2 id="modal-reset-title" class="text-sm font-semibold text-[#1C1F24]">Reset Counter Minat &amp; Flash?</h2>
+          <p class="text-xs text-[#5C616B] mt-1 leading-relaxed">
+            Perintah <span class="font-mono font-semibold">RESET</span> akan dikirim ke Arduino Uno untuk mengembalikan hitungan <span class="font-mono">views</span> dan <span class="font-mono">flashes</span> ke nol.
+          </p>
+        </div>
+      </div>
+      <div class="flex items-center justify-end gap-2">
+        <button
+          type="button"
+          id="btn-cancel-reset"
+          class="px-3.5 py-2 rounded-xl text-xs font-semibold border border-[#DAD2C4] text-[#374151] hover:bg-[#FAF8F4]"
+        >
+          Batal
+        </button>
+        <button
+          type="button"
+          id="btn-confirm-reset"
+          class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#DC2626] text-white hover:bg-[#B91C1C]"
+        >
+          Ya, Reset Counter
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const STORAGE_KEY = 'smart_museum_dashboard_cfg_v2';
+      const MAX_POINTS = 30;
+      const MAX_LOGS = 200;
+      const DEFAULT_CONFIG = {
+        brokerUrl: 'wss://broker.emqx.io:8084/mqtt',
+        topicPrefix: 'raka/museum/etalase1',
+        thresholdPreset: 'room'
+      };
+
+      const PRESETS = {
+        room: {
+          label: 'Tes Kamar',
+          tempWarn: 29.0,
+          tempDanger: 32.0,
+          humWarn: 88.0,
+          humDanger: 92.0
+        },
+        museum: {
+          label: 'Ruang AC Museum',
+          tempWarn: 28.0,
+          tempDanger: 32.0,
+          humWarn: 65.0,
+          humDanger: 75.0
+        }
+      };
+
+      const STATE_META = {
+        STANDBY: {
+          domeClass: 'rgb-standby',
+          rgbText: 'RGB(0, 0, 0) · Padam (Nol Paparan)',
+          desc: 'Etalase siaga tanpa paparan cahaya. Sorot putih padam (0,0,0) dan baseline LDR beradaptasi perlahan.',
+          prioClass: 'border-[#4B5563] text-[#1F2937] bg-[#F3F4F6] font-semibold'
+        },
+        VIEWING: {
+          domeClass: 'rgb-viewing',
+          rgbText: 'RGB(Putih Adaptif) · Sorot Aktif',
+          desc: 'Pengunjung terdeteksi KY-032 (A1). Modul RGB menyala putih adaptif maksimal 10 detik diikuti cooldown 2 detik.',
+          prioClass: 'border-[#B47B2B] text-[#8B5D1E] bg-[#FBF5EC] font-semibold'
+        },
+        FLASH_ALERT: {
+          domeClass: 'rgb-flash',
+          rgbText: 'RGB(255, 0, 0) · Kedip 2× + Buzzer D8',
+          desc: 'Lonjakan cahaya mendadak terdeteksi LDR (A0). Sorot putih diputus, RGB kedip merah 2× bersama buzzer 2× beep, lalu padam 5 detik.',
+          prioClass: 'border-[#DC2626] text-[#991B1B] bg-[#FEF2F2] font-semibold'
+        },
+        MAINTENANCE: {
+          domeClass: 'rgb-maintenance',
+          rgbText: 'RGB(0, 0, 255) · Biru Stabil (Putih jika LAMP ON)',
+          desc: 'Mode perawatan kurator aktif. Pemicu IR dan alarm flash sementara diabaikan; sorot manual, kalibrasi, dan reset dibuka.',
+          prioClass: 'border-[#2563EB] text-[#1D4ED8] bg-[#EFF6FF] font-semibold'
+        }
+      };
+
+      const VALID_STATES = Object.keys(STATE_META);
+      const VALID_ENVS = ['OK', 'WARN', 'DANGER'];
+
+      const app = {
+        mqttStatus: 'connecting',
+        gatewayOnline: 'unknown',
+        hasTelemetry: false,
+        activeChartTab: 'env',
+        activeLogFilter: 'all',
+        config: loadConfig(),
+        telemetry: {
+          state: 'STANDBY',
+          env: null,
+          t: null,
+          rh: null,
+          ldr: null,
+          base: null,
+          spot: 0,
+          views: 0,
+          flashes: 0
+        },
+        lastUpdateText: 'Belum ada data',
+        series: {
+          labels: [],
+          t: [],
+          rh: [],
+          ldr: [],
+          base: [],
+          spot: []
+        },
+        events: [],
+        mqttClient: null,
+        mqttEverConnected: false,
+        mqttFailCount: 0,
+        chart: null
+      };
+
+      const el = {
+        badgeConn: document.getElementById('badge-conn'),
+        badgeConnDot: document.getElementById('badge-conn-dot'),
+        badgeConnText: document.getElementById('badge-conn-text'),
+        btnReconnect: document.getElementById('btn-reconnect'),
+        btnOpenSettings: document.getElementById('btn-open-settings'),
+        connAlert: document.getElementById('conn-alert'),
+        connAlertText: document.getElementById('conn-alert-text'),
+        btnAlertRetry: document.getElementById('btn-alert-retry'),
+
+        rgbDome: document.getElementById('rgb-dome'),
+        heroRgbCode: document.getElementById('hero-rgb-code'),
+        heroStateName: document.getElementById('hero-state-name'),
+        heroStateDesc: document.getElementById('hero-state-desc'),
+        heroBuzzerPill: document.getElementById('hero-buzzer-pill'),
+        prioChips: document.querySelectorAll('.prio-chip'),
+
+        badgeGateway: document.getElementById('badge-gateway'),
+        badgeGatewayDot: document.getElementById('badge-gateway-dot'),
+        badgeGatewayText: document.getElementById('badge-gateway-text'),
+        heroSpotText: document.getElementById('hero-spot-text'),
+        heroSpotBar: document.getElementById('hero-spot-bar'),
+        heroSpotTier: document.getElementById('hero-spot-tier'),
+        heroLastUpdate: document.getElementById('hero-last-update'),
+        heroTopicLabel: document.getElementById('hero-topic-label'),
+
+        badgeEnvTemp: document.getElementById('badge-env-temp'),
+        badgeEnvHum: document.getElementById('badge-env-hum'),
+        kpiTemp: document.getElementById('kpi-temp'),
+        kpiTempSub: document.getElementById('kpi-temp-sub'),
+        barTemp: document.getElementById('bar-temp'),
+        kpiHum: document.getElementById('kpi-hum'),
+        kpiHumSub: document.getElementById('kpi-hum-sub'),
+        barHum: document.getElementById('bar-hum'),
+        kpiViews: document.getElementById('kpi-views'),
+        kpiIrGuard: document.getElementById('kpi-ir-guard'),
+        barView: document.getElementById('bar-view'),
+        cardFlash: document.getElementById('card-flash'),
+        kpiFlashes: document.getElementById('kpi-flashes'),
+        kpiLdrSub: document.getElementById('kpi-ldr-sub'),
+        barLight: document.getElementById('bar-light'),
+        markerBase: document.getElementById('marker-base'),
+
+        chartSampleCount: document.getElementById('chart-sample-count'),
+        tabChartEnv: document.getElementById('tab-chart-env'),
+        tabChartLight: document.getElementById('tab-chart-light'),
+        chartCanvas: document.getElementById('telemetry-chart'),
+        chartFallback: document.getElementById('chart-fallback'),
+        chartFootnote: document.getElementById('chart-footnote'),
+
+        badgeCuratorLock: document.getElementById('badge-curator-lock'),
+        badgeCuratorDot: document.getElementById('badge-curator-dot'),
+        badgeCuratorText: document.getElementById('badge-curator-text'),
+        inputPin: document.getElementById('input-pin'),
+        btnTogglePin: document.getElementById('btn-toggle-pin'),
+        btnMaintToggle: document.getElementById('btn-maint-toggle'),
+        btnMaintLabel: document.getElementById('btn-maint-label'),
+        maintActions: document.querySelectorAll('.maint-action'),
+        btnCmdLamp: document.getElementById('btn-cmd-lamp'),
+        btnCmdCal: document.getElementById('btn-cmd-cal'),
+        btnCmdReset: document.getElementById('btn-cmd-reset'),
+        btnCmdStatus: document.getElementById('btn-cmd-status'),
+        formCustomCmd: document.getElementById('form-custom-cmd'),
+        inputCustomCmd: document.getElementById('input-custom-cmd'),
+        unoReplyTime: document.getElementById('uno-reply-time'),
+        unoReplyText: document.getElementById('uno-reply-text'),
+
+        logCount: document.getElementById('log-count'),
+        btnExportCsv: document.getElementById('btn-export-csv'),
+        btnClearLog: document.getElementById('btn-clear-log'),
+        logFilterBtns: document.querySelectorAll('.log-filter-btn'),
+        logTbody: document.getElementById('log-tbody'),
+        logEmpty: document.getElementById('log-empty'),
+
+        modalSettings: document.getElementById('modal-settings'),
+        btnCloseSettings: document.getElementById('btn-close-settings'),
+        btnCancelSettings: document.getElementById('btn-cancel-settings'),
+        btnResetSettings: document.getElementById('btn-reset-settings'),
+        formSettings: document.getElementById('form-settings'),
+        inputBrokerUrl: document.getElementById('input-broker-url'),
+        inputTopicPrefix: document.getElementById('input-topic-prefix'),
+        topicPreview: document.getElementById('topic-preview'),
+
+        modalReset: document.getElementById('modal-reset'),
+        btnCancelReset: document.getElementById('btn-cancel-reset'),
+        btnConfirmReset: document.getElementById('btn-confirm-reset'),
+
+        toastContainer: document.getElementById('toast-container')
+      };
+
+      function escHtml(value) {
+        return String(value == null ? '' : value)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function fmtNum(val, decimals) {
+        if (typeof val !== 'number' || !Number.isFinite(val)) return '--';
+        return val.toFixed(decimals).replace('.', ',');
+      }
+
+      function nowTimeStr() {
+        const d = new Date();
+        return d.toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: false
+        }).replace(/\./g, ':');
+      }
+
+      function clamp(num, min, max) {
+        return Math.min(max, Math.max(min, num));
+      }
+
+      function cleanPrefix(raw) {
+        const trimmed = String(raw || '').trim().replace(/^\/+|\/+$/g, '');
+        return trimmed || DEFAULT_CONFIG.topicPrefix;
+      }
+
+      function loadConfig() {
+        try {
+          const raw = window.localStorage.getItem(STORAGE_KEY);
+          if (!raw) return Object.assign({}, DEFAULT_CONFIG);
+          const parsed = JSON.parse(raw);
+          return {
+            brokerUrl: (typeof parsed.brokerUrl === 'string' && parsed.brokerUrl.trim().startsWith('wss://'))
+              ? parsed.brokerUrl.trim()
+              : DEFAULT_CONFIG.brokerUrl,
+            topicPrefix: cleanPrefix(parsed.topicPrefix),
+            thresholdPreset: PRESETS[parsed.thresholdPreset] ? parsed.thresholdPreset : DEFAULT_CONFIG.thresholdPreset
+          };
+        } catch (_err) {
+          return Object.assign({}, DEFAULT_CONFIG);
+        }
+      }
+
+      function saveConfig(cfg) {
+        try {
+          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+        } catch (_err) {
+          // Storage disabled cleanly ignored
+        }
+      }
+
+      function refreshIcons() {
+        if (window.lucide && typeof window.lucide.createIcons === 'function') {
+          window.lucide.createIcons();
+        }
+      }
+
+      function showToast(message, tone) {
+        const palette = {
+          info: 'bg-[#1C1F24] text-white border-[#343944]',
+          success: 'bg-[#14532D] text-white border-[#166534]',
+          warn: 'bg-[#7C2D12] text-white border-[#9A3412]',
+          error: 'bg-[#7F1D1D] text-white border-[#991B1B]'
+        };
+        const box = document.createElement('div');
+        box.className = 'pointer-events-auto rounded-xl border px-3.5 py-2.5 text-xs font-medium shadow-lg transition-all duration-200 ' + (palette[tone] || palette.info);
+        box.textContent = message;
+        el.toastContainer.appendChild(box);
+        window.setTimeout(function () {
+          box.style.opacity = '0';
+          box.style.transform = 'translateY(6px)';
+          window.setTimeout(function () {
+            if (box.parentNode) box.parentNode.removeChild(box);
+          }, 220);
+        }, 4200);
+      }
+
+      function computeAdaptiveSpotLabel(base) {
+        if (base === null) return 'Menunggu data';
+        if (base >= 700) return 'Ruang redup → PWM 255';
+        if (base >= 400) return 'Ruang sedang → PWM 150';
+        return 'Ruang terang → PWM 60';
+      }
+
+      function pushSample(label) {
+        const t = app.telemetry;
+        app.series.labels.push(label || nowTimeStr());
+        app.series.t.push(t.t);
+        app.series.rh.push(t.rh);
+        app.series.ldr.push(t.ldr);
+        app.series.base.push(t.base);
+        app.series.spot.push(t.spot);
+
+        while (app.series.labels.length > MAX_POINTS) {
+          app.series.labels.shift();
+          app.series.t.shift();
+          app.series.rh.shift();
+          app.series.ldr.shift();
+          app.series.base.shift();
+          app.series.spot.shift();
+        }
+        updateChart();
+      }
+
+      function addEvent(category, type, detail, sourceLabel) {
+        app.events.unshift({
+          time: nowTimeStr(),
+          source: sourceLabel || 'MQTT',
+          category: category,
+          type: String(type || 'INFO'),
+          detail: String(detail || '')
+        });
+        if (app.events.length > MAX_LOGS) {
+          app.events.length = MAX_LOGS;
+        }
+        renderLogs();
+      }
+
+      function setReply(text) {
+        el.unoReplyTime.textContent = nowTimeStr();
+        el.unoReplyText.textContent = text;
+      }
+
+      function renderConnectionHeader() {
+        const statusStyles = {
+          connecting: {
+            wrap: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]',
+            dot: 'bg-[#2563EB] dot-pulse',
+            text: 'Menghubungkan...'
+          },
+          connected: {
+            wrap: 'bg-[#ECFDF3] text-[#15803D] border-[#BBF7D0]',
+            dot: 'bg-[#16A34A]',
+            text: 'MQTT Terhubung'
+          },
+          disconnected: {
+            wrap: 'bg-[#F3F4F6] text-[#4B5563] border-[#D1D5DB]',
+            dot: 'bg-[#6B7280]',
+            text: 'Terputus'
+          },
+          error: {
+            wrap: 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]',
+            dot: 'bg-[#DC2626]',
+            text: 'Gagal Koneksi'
+          }
+        };
+        const st = statusStyles[app.mqttStatus] || statusStyles.disconnected;
+        el.badgeConn.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border ' + st.wrap;
+        el.badgeConnDot.className = 'w-2 h-2 rounded-full ' + st.dot;
+        el.badgeConnText.textContent = st.text;
+
+        const showAlert = app.mqttStatus === 'error' || app.mqttStatus === 'disconnected';
+        el.connAlert.classList.toggle('hidden', !showAlert);
+
+        const gwStyles = {
+          unknown: {
+            wrap: 'bg-[#F3F4F6] text-[#4B5563] border-[#D1D5DB]',
+            dot: 'bg-[#6B7280]',
+            text: 'Menunggu'
+          },
+          online: {
+            wrap: 'bg-[#ECFDF3] text-[#15803D] border-[#BBF7D0]',
+            dot: 'bg-[#16A34A]',
+            text: 'Online'
+          },
+          offline: {
+            wrap: 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]',
+            dot: 'bg-[#DC2626]',
+            text: 'Offline'
+          }
+        };
+        const gw = gwStyles[app.gatewayOnline] || gwStyles.unknown;
+        el.badgeGateway.className = 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ' + gw.wrap;
+        el.badgeGatewayDot.className = 'w-1.5 h-1.5 rounded-full ' + gw.dot;
+        el.badgeGatewayText.textContent = gw.text;
+
+        el.heroTopicLabel.textContent = app.config.topicPrefix;
+      }
+
+      function applyEnvBadge(node, level) {
+        if (!level) {
+          node.className = 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F3F4F6] text-[#4B5563] border border-[#E5E7EB]';
+          node.textContent = '--';
+          return;
+        }
+        const map = {
+          OK: 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#ECFDF3] text-[#15803D] border border-[#BBF7D0]',
+          WARN: 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]',
+          DANGER: 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]'
+        };
+        node.className = map[level] || map.OK;
+        node.textContent = level;
+      }
+
+      function renderTelemetry() {
+        const d = app.telemetry;
+        const meta = STATE_META[d.state] || STATE_META.STANDBY;
+        const preset = PRESETS[app.config.thresholdPreset] || PRESETS.room;
+
+        // Hero RGB & State
+        if (d.state === 'MAINTENANCE' && d.spot > 0) {
+          el.rgbDome.className = 'rgb-dome rgb-viewing';
+          el.heroRgbCode.textContent = 'RGB(255, 255, 255) · Sorot Manual (LAMP ON)';
+        } else {
+          el.rgbDome.className = 'rgb-dome ' + meta.domeClass;
+          el.heroRgbCode.textContent = meta.rgbText;
+        }
+        el.heroStateName.textContent = d.state;
+        el.heroStateDesc.textContent = meta.desc;
+        el.heroBuzzerPill.classList.toggle('hidden', d.state !== 'FLASH_ALERT');
+
+        el.prioChips.forEach(function (chip) {
+          const name = chip.getAttribute('data-prio');
+          if (name === d.state) {
+            chip.className = 'prio-chip text-[11px] px-2 py-0.5 rounded-md border ' + meta.prioClass;
+          } else {
+            chip.className = 'prio-chip text-[11px] font-medium px-2 py-0.5 rounded-md border border-[#E7E2D8] text-[#767C87] bg-[#FAF8F4]';
+          }
+        });
+
+        // Spotlight
+        const spotPct = Math.round((clamp(d.spot, 0, 255) / 255) * 100);
+        el.heroSpotText.textContent = d.spot + ' / 255 · ' + spotPct + '%';
+        el.heroSpotBar.style.width = spotPct + '%';
+        el.heroSpotTier.textContent = computeAdaptiveSpotLabel(d.base);
+        el.heroLastUpdate.textContent = app.lastUpdateText;
+
+        // DHT22 KPIs
+        applyEnvBadge(el.badgeEnvTemp, d.env);
+        applyEnvBadge(el.badgeEnvHum, d.env);
+        el.kpiTemp.textContent = d.t === null ? '-- °C' : fmtNum(d.t, 1) + ' °C';
+        el.kpiTempSub.textContent = 'Ambang ' + preset.tempWarn + ' / ' + preset.tempDanger + ' °C · Pin D4';
+        const tempPct = d.t === null ? 0 : clamp(((d.t - 15) / 25) * 100, 0, 100);
+        el.barTemp.style.width = tempPct.toFixed(1) + '%';
+
+        el.kpiHum.textContent = d.rh === null ? '-- %' : fmtNum(d.rh, 1) + ' %';
+        el.kpiHumSub.textContent = 'Ambang ' + preset.humWarn + ' / ' + preset.humDanger + '% · ' + preset.label;
+        const humPct = d.rh === null ? 0 : clamp(((d.rh - 30) / 70) * 100, 0, 100);
+        el.barHum.style.width = humPct.toFixed(1) + '%';
+
+        // Visitors & IR
+        el.kpiViews.textContent = String(d.views);
+        if (d.state === 'MAINTENANCE') {
+          el.kpiIrGuard.textContent = 'MAINT';
+          el.barView.style.width = '0%';
+        } else if (d.state === 'VIEWING') {
+          el.kpiIrGuard.textContent = 'Aktif';
+          el.barView.style.width = '100%';
+        } else if (d.state === 'FLASH_ALERT') {
+          el.kpiIrGuard.textContent = 'Ditahan';
+          el.barView.style.width = '0%';
+        } else {
+          el.kpiIrGuard.textContent = 'Siap';
+          el.barView.style.width = '0%';
+        }
+
+        // Flashes & LDR
+        el.kpiFlashes.textContent = String(d.flashes);
+        if (d.ldr === null || d.base === null) {
+          el.kpiLdrSub.textContent = 'LDR (A0) · Menunggu data';
+          el.barLight.style.width = '0%';
+          el.markerBase.classList.add('hidden');
+        } else {
+          const delta = d.base - d.ldr;
+          const deltaStr = delta > 0 ? '−' + delta : (delta < 0 ? '+' + Math.abs(delta) : '0');
+          el.kpiLdrSub.textContent = 'LDR ' + d.ldr + ' / base ' + d.base + ' · Δ ' + deltaStr;
+
+          const brightPct = clamp(((1023 - d.ldr) / 1023) * 100, 0, 100);
+          const basePct = clamp(((1023 - d.base) / 1023) * 100, 0, 100);
+          el.barLight.style.width = brightPct.toFixed(1) + '%';
+          el.barLight.className = 'h-full rounded-full transition-all duration-200 ' + (d.state === 'FLASH_ALERT' ? 'bg-[#DC2626]' : 'bg-[#B47B2B]');
+          el.markerBase.classList.remove('hidden');
+          el.markerBase.style.left = basePct.toFixed(1) + '%';
+        }
+        el.cardFlash.classList.toggle('border-[#FCA5A5]', d.state === 'FLASH_ALERT');
+
+        // Curator panel
+        const inMaint = d.state === 'MAINTENANCE';
+        el.badgeCuratorLock.className = inMaint
+          ? 'inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]'
+          : 'inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#F3F4F6] text-[#4B5563] border border-[#E5E7EB]';
+        el.badgeCuratorDot.className = inMaint ? 'w-1.5 h-1.5 rounded-full bg-[#2563EB]' : 'w-1.5 h-1.5 rounded-full bg-[#6B7280]';
+        el.badgeCuratorText.textContent = inMaint ? 'Maintenance Aktif' : 'Mode Normal';
+
+        el.btnMaintToggle.className = inMaint
+          ? 'w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] transition-colors shadow-sm'
+          : 'w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-white bg-[#B47B2B] hover:bg-[#996620] transition-colors shadow-sm';
+        el.btnMaintLabel.textContent = inMaint ? 'Keluar Maintenance (EXIT)' : 'Masuk Maintenance';
+
+        el.maintActions.forEach(function (btn) {
+          btn.classList.toggle('opacity-70', !inMaint);
+        });
+      }
+
+      function renderLogs() {
+        const filtered = app.activeLogFilter === 'all'
+          ? app.events
+          : app.events.filter(function (item) { return item.category === app.activeLogFilter; });
+
+        el.logCount.textContent = String(filtered.length);
+        el.logEmpty.classList.toggle('hidden', filtered.length > 0);
+
+        const catBadge = {
+          view: { label: 'Pengunjung', cls: 'bg-[#FBF5EC] text-[#8B5D1E] border-[#EAD8BC]' },
+          flash: { label: 'Flash', cls: 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]' },
+          env: { label: 'Lingkungan', cls: 'bg-[#ECFEFF] text-[#155E75] border-[#A5F3FC]' },
+          curator: { label: 'Kurator', cls: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]' }
+        };
+
+        const rows = filtered.map(function (item) {
+          const meta = catBadge[item.category] || catBadge.curator;
+          return (
+            '<tr class="hover:bg-[#FAF8F4]/80 transition-colors">' +
+              '<td class="py-2.5 px-3.5 font-mono tabular-nums text-[#454A54] whitespace-nowrap">' + escHtml(item.time) + '</td>' +
+              '<td class="py-2.5 px-3.5 text-[#5C616B] whitespace-nowrap">' + escHtml(item.source) + '</td>' +
+              '<td class="py-2.5 px-3.5 whitespace-nowrap">' +
+                '<span class="inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold border ' + meta.cls + '">' + escHtml(meta.label) + '</span>' +
+              '</td>' +
+              '<td class="py-2.5 px-3.5 font-mono font-semibold text-[#1C1F24] whitespace-nowrap">' + escHtml(item.type) + '</td>' +
+              '<td class="py-2.5 px-3.5 text-[#374151]">' + escHtml(item.detail) + '</td>' +
+            '</tr>'
+          );
+        });
+
+        el.logTbody.innerHTML = rows.join('');
+      }
+
+      function buildChartConfig() {
+        if (app.activeChartTab === 'env') {
+          return {
+            type: 'line',
+            data: {
+              labels: app.series.labels.slice(),
+              datasets: [
+                {
+                  label: 'Suhu (°C)',
+                  data: app.series.t.slice(),
+                  borderColor: '#C2592B',
+                  backgroundColor: 'rgba(194, 89, 43, 0.08)',
+                  borderWidth: 2,
+                  tension: 0.28,
+                  pointRadius: 3,
+                  pointHoverRadius: 5,
+                  fill: true,
+                  spanGaps: true,
+                  yAxisID: 'yTemp'
+                },
+                {
+                  label: 'Kelembaban (% RH)',
+                  data: app.series.rh.slice(),
+                  borderColor: '#1D6F72',
+                  backgroundColor: 'rgba(29, 111, 114, 0.06)',
+                  borderWidth: 2,
+                  tension: 0.28,
+                  pointRadius: 3,
+                  pointHoverRadius: 5,
+                  fill: false,
+                  spanGaps: true,
+                  yAxisID: 'yHum'
+                }
+              ]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              animation: { duration: 220 },
+              interaction: { mode: 'index', intersect: false },
+              plugins: {
+                legend: {
+                  position: 'top',
+                  align: 'start',
+                  labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, color: '#454A54', font: { size: 11 } }
+                }
+              },
+              scales: {
+                x: {
+                  grid: { display: false },
+                  ticks: { color: '#767C87', font: { size: 10 }, maxRotation: 0, autoSkipPadding: 14 }
+                },
+                yTemp: {
+                  type: 'linear',
+                  position: 'left',
+                  suggestedMin: 20,
+                  suggestedMax: 36,
+                  grid: { color: '#EFECE5' },
+                  ticks: { color: '#C2592B', font: { size: 10 } },
+                  title: { display: true, text: '°C', color: '#C2592B', font: { size: 10, weight: '600' } }
+                },
+                yHum: {
+                  type: 'linear',
+                  position: 'right',
+                  suggestedMin: 40,
+                  suggestedMax: 100,
+                  grid: { drawOnChartArea: false },
+                  ticks: { color: '#1D6F72', font: { size: 10 } },
+                  title: { display: true, text: '% RH', color: '#1D6F72', font: { size: 10, weight: '600' } }
+                }
+              }
+            }
+          };
+        }
+
+        return {
+          type: 'line',
+          data: {
+            labels: app.series.labels.slice(),
+            datasets: [
+              {
+                label: 'LDR Mentah (ADC)',
+                data: app.series.ldr.slice(),
+                borderColor: '#1C1F24',
+                borderWidth: 2,
+                tension: 0.2,
+                pointRadius: 3,
+                pointHoverRadius: 5,
+                fill: false,
+                yAxisID: 'yLdr'
+              },
+              {
+                label: 'Baseline LDR',
+                data: app.series.base.slice(),
+                borderColor: '#B47B2B',
+                borderWidth: 1.75,
+                borderDash: [6, 4],
+                tension: 0.15,
+                pointRadius: 0,
+                fill: false,
+                yAxisID: 'yLdr'
+              },
+              {
+                label: 'Sorot Putih (PWM)',
+                data: app.series.spot.slice(),
+                borderColor: '#D99B26',
+                backgroundColor: 'rgba(217, 155, 38, 0.14)',
+                borderWidth: 1.8,
+                stepped: true,
+                pointRadius: 0,
+                fill: true,
+                yAxisID: 'yPwm'
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: { duration: 220 },
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+              legend: {
+                position: 'top',
+                align: 'start',
+                labels: { boxWidth: 10, boxHeight: 10, usePointStyle: true, color: '#454A54', font: { size: 11 } }
+              }
+            },
+            scales: {
+              x: {
+                grid: { display: false },
+                ticks: { color: '#767C87', font: { size: 10 }, maxRotation: 0, autoSkipPadding: 14 }
+              },
+              yLdr: {
+                type: 'linear',
+                position: 'left',
+                min: 0,
+                max: 1023,
+                grid: { color: '#EFECE5' },
+                ticks: { color: '#454A54', font: { size: 10 } },
+                title: { display: true, text: 'ADC LDR', color: '#454A54', font: { size: 10, weight: '600' } }
+              },
+              yPwm: {
+                type: 'linear',
+                position: 'right',
+                min: 0,
+                max: 255,
+                grid: { drawOnChartArea: false },
+                ticks: { color: '#B47B2B', font: { size: 10 } },
+                title: { display: true, text: 'PWM', color: '#B47B2B', font: { size: 10, weight: '600' } }
+              }
+            }
+          }
+        };
+      }
+
+      function initOrRebuildChart() {
+        el.chartSampleCount.textContent = app.series.labels.length + ' / ' + MAX_POINTS + ' sampel terakhir';
+        if (typeof window.Chart !== 'function') {
+          el.chartFallback.classList.remove('hidden');
+          return;
+        }
+        el.chartFallback.classList.add('hidden');
+        if (app.chart) {
+          app.chart.destroy();
+          app.chart = null;
+        }
+        const ctx = el.chartCanvas.getContext('2d');
+        app.chart = new window.Chart(ctx, buildChartConfig());
+      }
+
+      function updateChart() {
+        el.chartSampleCount.textContent = app.series.labels.length + ' / ' + MAX_POINTS + ' sampel terakhir';
+        if (!app.chart) {
+          initOrRebuildChart();
+          return;
+        }
+        app.chart.data.labels = app.series.labels.slice();
+        if (app.activeChartTab === 'env') {
+          app.chart.data.datasets[0].data = app.series.t.slice();
+          app.chart.data.datasets[1].data = app.series.rh.slice();
+        } else {
+          app.chart.data.datasets[0].data = app.series.ldr.slice();
+          app.chart.data.datasets[1].data = app.series.base.slice();
+          app.chart.data.datasets[2].data = app.series.spot.slice();
+        }
+        app.chart.update();
+      }
+
+      function setChartTab(tab) {
+        app.activeChartTab = tab;
+        const isEnv = tab === 'env';
+        el.tabChartEnv.setAttribute('aria-selected', String(isEnv));
+        el.tabChartLight.setAttribute('aria-selected', String(!isEnv));
+        el.tabChartEnv.className = isEnv
+          ? 'px-3 py-1.5 text-xs font-semibold rounded-lg bg-white text-[#1C1F24] shadow-sm transition-all'
+          : 'px-3 py-1.5 text-xs font-semibold rounded-lg text-[#5C616B] hover:text-[#1C1F24] transition-all';
+        el.tabChartLight.className = !isEnv
+          ? 'px-3 py-1.5 text-xs font-semibold rounded-lg bg-white text-[#1C1F24] shadow-sm transition-all'
+          : 'px-3 py-1.5 text-xs font-semibold rounded-lg text-[#5C616B] hover:text-[#1C1F24] transition-all';
+        el.chartFootnote.textContent = isEnv
+          ? 'Evaluasi status env memakai histeresis 1,0 °C dan 3,0% RH agar alarm tidak berkedip di sekitar ambang batas.'
+          : 'Modul LDR bekerja terbalik: semakin rendah angka ADC berarti cahaya semakin terang (flash HP jatuh ke kisaran ADC 29–35).';
+        initOrRebuildChart();
+      }
+
+      function disconnectMqtt() {
+        if (app.mqttClient) {
+          try {
+            app.mqttClient.removeAllListeners();
+            app.mqttClient.end(true);
+          } catch (_err) {
+            // Safe teardown
+          }
+          app.mqttClient = null;
+        }
+      }
+
+      function handleMqttMessage(topic, payload) {
+        const prefix = app.config.topicPrefix;
+        const text = payload ? payload.toString('utf8').trim() : '';
+        if (!text) return;
+
+        if (topic === prefix + '/status') {
+          const low = text.toLowerCase();
+          app.gatewayOnline = low === 'online' ? 'online' : 'offline';
+          renderConnectionHeader();
+          addEvent('curator', 'GATEWAY_' + app.gatewayOnline.toUpperCase(), 'ESP32 gateway berstatus ' + app.gatewayOnline, 'MQTT');
+          return;
+        }
+
+        if (topic === prefix + '/reply') {
+          setReply(text);
+          addEvent('curator', 'REPLY', text, 'Uno');
+          return;
+        }
+
+        if (topic === prefix + '/telemetry') {
+          let data;
+          try {
+            data = JSON.parse(text);
+          } catch (_err) {
+            return;
+          }
+          if (!data || typeof data !== 'object') return;
+
+          if (VALID_STATES.indexOf(data.state) !== -1) app.telemetry.state = data.state;
+          if (VALID_ENVS.indexOf(data.env) !== -1) app.telemetry.env = data.env;
+
+          if (data.t === null || data.t === 'NA') {
+            app.telemetry.t = null;
+          } else if (typeof data.t === 'number' && Number.isFinite(data.t)) {
+            app.telemetry.t = data.t;
+          }
+
+          if (data.rh === null || data.rh === 'NA') {
+            app.telemetry.rh = null;
+          } else if (typeof data.rh === 'number' && Number.isFinite(data.rh)) {
+            app.telemetry.rh = data.rh;
+          }
+
+          if (typeof data.ldr === 'number' && Number.isFinite(data.ldr)) app.telemetry.ldr = Math.round(clamp(data.ldr, 0, 1023));
+          if (typeof data.base === 'number' && Number.isFinite(data.base)) app.telemetry.base = Math.round(clamp(data.base, 0, 1023));
+          if (typeof data.spot === 'number' && Number.isFinite(data.spot)) app.telemetry.spot = Math.round(clamp(data.spot, 0, 255));
+          if (typeof data.views === 'number' && Number.isFinite(data.views) && data.views >= 0) app.telemetry.views = Math.floor(data.views);
+          if (typeof data.flashes === 'number' && Number.isFinite(data.flashes) && data.flashes >= 0) app.telemetry.flashes = Math.floor(data.flashes);
+
+          app.hasTelemetry = true;
+          app.lastUpdateText = nowTimeStr();
+          pushSample(app.lastUpdateText);
+          renderTelemetry();
+          return;
+        }
+
+        if (topic === prefix + '/event') {
+          let ev;
+          try {
+            ev = JSON.parse(text);
+          } catch (_err) {
+            addEvent('curator', 'EVENT', text, 'MQTT');
+            return;
+          }
+          const type = String((ev && ev.type) || 'EVENT').toUpperCase();
+          let cat = 'curator';
+          let detail = text;
+
+          if (type === 'VIEW') {
+            cat = 'view';
+            detail = 'Pengunjung ke-' + (ev.views != null ? ev.views : '?') + ' · sorot putih PWM ' + (ev.spot != null ? ev.spot : '?');
+            app.telemetry.state = 'VIEWING';
+            if (typeof ev.views === 'number') app.telemetry.views = ev.views;
+            if (typeof ev.spot === 'number') app.telemetry.spot = clamp(Math.round(ev.spot), 0, 255);
+          } else if (type === 'VIEW_END') {
+            cat = 'view';
+            detail = 'Sesi viewing selesai · sorot padam';
+            app.telemetry.state = 'STANDBY';
+            app.telemetry.spot = 0;
+          } else if (type === 'FLASH') {
+            cat = 'flash';
+            detail = 'Flash ke-' + (ev.flashes != null ? ev.flashes : '?') + ' · LDR ' + (ev.ldr != null ? ev.ldr : '?') + ' (base ' + (ev.base != null ? ev.base : '?') + '), kedip merah 2× + buzzer';
+            app.telemetry.state = 'FLASH_ALERT';
+            app.telemetry.spot = 0;
+            if (typeof ev.flashes === 'number') app.telemetry.flashes = ev.flashes;
+            if (typeof ev.ldr === 'number') app.telemetry.ldr = clamp(Math.round(ev.ldr), 0, 1023);
+            if (typeof ev.base === 'number') app.telemetry.base = clamp(Math.round(ev.base), 0, 1023);
+          } else if (type === 'FLASH_END') {
+            cat = 'flash';
+            detail = 'Latch flash alert selesai · kembali ke STANDBY';
+            app.telemetry.state = 'STANDBY';
+          } else if (type === 'ENV_WARN' || type === 'ENV_DANGER' || type === 'ENV_OK') {
+            cat = 'env';
+            const tVal = typeof ev.t === 'number' ? fmtNum(ev.t, 1) + ' °C' : '--';
+            const rhVal = typeof ev.rh === 'number' ? fmtNum(ev.rh, 1) + '%' : '--';
+            detail = 'T=' + tVal + ' · RH=' + rhVal;
+            app.telemetry.env = type.replace('ENV_', '');
+            if (typeof ev.t === 'number') app.telemetry.t = ev.t;
+            if (typeof ev.rh === 'number') app.telemetry.rh = ev.rh;
+          } else if (type === 'MAINT_ON') {
+            cat = 'curator';
+            detail = 'Mode maintenance diaktifkan';
+            app.telemetry.state = 'MAINTENANCE';
+          } else if (type === 'MAINT_OFF') {
+            cat = 'curator';
+            detail = 'Keluar dari mode maintenance';
+            app.telemetry.state = 'STANDBY';
+            app.telemetry.spot = 0;
+          } else if (type === 'CAL') {
+            cat = 'curator';
+            detail = 'Baseline LDR dikalibrasi ke ' + (ev.base != null ? ev.base : '?');
+            if (typeof ev.base === 'number') app.telemetry.base = clamp(Math.round(ev.base), 0, 1023);
+          } else if (type === 'RESET') {
+            cat = 'curator';
+            detail = 'Counter views dan flashes direset ke 0';
+            app.telemetry.views = 0;
+            app.telemetry.flashes = 0;
+          } else if (type === 'BOOT') {
+            cat = 'curator';
+            detail = 'Arduino Uno boot · baseline awal LDR ' + (ev.base != null ? ev.base : '?');
+            if (typeof ev.base === 'number') app.telemetry.base = clamp(Math.round(ev.base), 0, 1023);
+          }
+
+          app.lastUpdateText = nowTimeStr();
+          addEvent(cat, type, detail, 'Uno');
+          renderTelemetry();
+        }
+      }
+
+      function connectMqtt() {
+        disconnectMqtt();
+        app.mqttEverConnected = false;
+        app.mqttFailCount = 0;
+        app.mqttStatus = 'connecting';
+        renderConnectionHeader();
+
+        if (!window.mqtt || typeof window.mqtt.connect !== 'function') {
+          app.mqttStatus = 'error';
+          el.connAlertText.textContent = 'Pustaka MQTT belum termuat. Unduh file HTML ini dan buka langsung di Chrome atau Edge saat internet aktif.';
+          renderConnectionHeader();
+          return;
+        }
+
+        const url = app.config.brokerUrl;
+        const prefix = app.config.topicPrefix;
+        const clientId = 'web-museum-' + Math.random().toString(16).slice(2, 10);
+
+        let client;
+        try {
+          client = window.mqtt.connect(url, {
+            clientId: clientId,
+            clean: true,
+            connectTimeout: 8000,
+            reconnectPeriod: 5000
+          });
+        } catch (_err) {
+          app.mqttStatus = 'error';
+          el.connAlertText.textContent = 'Koneksi WebSocket tidak dapat dibuka di tampilan ini. Unduh file HTML lalu buka langsung di Chrome atau Edge.';
+          renderConnectionHeader();
+          return;
+        }
+
+        app.mqttClient = client;
+
+        client.on('connect', function () {
+          if (app.mqttClient !== client) return;
+          app.mqttEverConnected = true;
+          app.mqttFailCount = 0;
+          app.mqttStatus = 'connected';
+          renderConnectionHeader();
+
+          const topics = [
+            prefix + '/telemetry',
+            prefix + '/event',
+            prefix + '/status',
+            prefix + '/reply'
+          ];
+          client.subscribe(topics, function (err) {
+            if (err) {
+              showToast('Terhubung ke broker, namun gagal subscribe topik.', 'warn');
+            } else {
+              showToast('Terhubung ke broker MQTT (' + prefix + ').', 'success');
+            }
+          });
+        });
+
+        client.on('reconnect', function () {
+          if (app.mqttClient !== client) return;
+          app.mqttStatus = 'connecting';
+          renderConnectionHeader();
+        });
+
+        client.on('error', function () {
+          if (app.mqttClient !== client) return;
+          app.mqttFailCount += 1;
+          app.mqttStatus = 'error';
+          el.connAlertText.textContent = 'Gagal menjangkau broker WSS. Pastikan internet aktif dan buka file HTML langsung di Chrome atau Edge.';
+          renderConnectionHeader();
+          if (!app.mqttEverConnected && app.mqttFailCount >= 2) {
+            disconnectMqtt();
+          }
+        });
+
+        client.on('close', function () {
+          if (app.mqttClient !== client) return;
+          if (!app.mqttEverConnected) {
+            app.mqttFailCount += 1;
+            if (app.mqttFailCount >= 2) {
+              app.mqttStatus = 'error';
+              disconnectMqtt();
+              el.connAlertText.textContent = 'Koneksi MQTT ditutup. Buka file HTML langsung di browser dengan internet aktif atau periksa URL broker di pengaturan MQTT.';
+              renderConnectionHeader();
+              return;
+            }
+          }
+          if (app.mqttStatus !== 'error') {
+            app.mqttStatus = 'disconnected';
+            renderConnectionHeader();
+          }
+        });
+
+        client.on('message', function (topic, payload) {
+          if (app.mqttClient !== client) return;
+          handleMqttMessage(topic, payload);
+        });
+      }
+
+      function dispatchCommand(rawCmd) {
+        const cmd = String(rawCmd || '').trim();
+        if (!cmd) return;
+
+        if (!app.mqttClient || app.mqttStatus !== 'connected') {
+          showToast('Belum terhubung ke broker MQTT. Klik Hubungkan Ulang terlebih dahulu.', 'warn');
+          return;
+        }
+
+        const cmdTopic = app.config.topicPrefix + '/cmd';
+        try {
+          app.mqttClient.publish(cmdTopic, cmd, { qos: 0, retain: false });
+          const safeDisplay = cmd.toUpperCase().startsWith('MAINT:') ? 'MAINT:••••' : cmd;
+          addEvent('curator', 'CMD_SENT', 'Dikirim ke ' + cmdTopic + ': ' + safeDisplay, 'Web');
+          showToast('Perintah ' + safeDisplay + ' dikirim ke ESP32.', 'info');
+        } catch (_err) {
+          showToast('Gagal mengirim perintah MQTT.', 'error');
+        }
+      }
+
+      function csvCell(value) {
+        const str = String(value == null ? '' : value);
+        const safe = /^[=+\-@]/.test(str) ? "'" + str : str;
+        return '"' + safe.replace(/"/g, '""') + '"';
+      }
+
+      function exportCsv() {
+        const filtered = app.activeLogFilter === 'all'
+          ? app.events
+          : app.events.filter(function (item) { return item.category === app.activeLogFilter; });
+
+        if (filtered.length === 0) {
+          showToast('Belum ada data log untuk diekspor.', 'info');
+          return;
+        }
+
+        const lines = ['Waktu,Sumber,Kategori,Event,Detail'];
+        filtered.forEach(function (item) {
+          lines.push([
+            csvCell(item.time),
+            csvCell(item.source),
+            csvCell(item.category),
+            csvCell(item.type),
+            csvCell(item.detail)
+          ].join(','));
+        });
+
+        const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'log_smart_museum.csv';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast('Log diekspor ke log_smart_museum.csv (' + filtered.length + ' baris).', 'success');
+      }
+
+      function updateTopicPreview(prefixRaw) {
+        const p = cleanPrefix(prefixRaw);
+        const items = [
+          'SUB  ' + p + '/telemetry',
+          'SUB  ' + p + '/event',
+          'SUB  ' + p + '/status',
+          'SUB  ' + p + '/reply',
+          'PUB  ' + p + '/cmd'
+        ];
+        el.topicPreview.innerHTML = items.map(function (line) {
+          return '<div>' + escHtml(line) + '</div>';
+        }).join('');
+      }
+
+      function openSettingsModal() {
+        el.inputBrokerUrl.value = app.config.brokerUrl;
+        el.inputTopicPrefix.value = app.config.topicPrefix;
+        const radios = el.formSettings.querySelectorAll('input[name="preset"]');
+        radios.forEach(function (r) {
+          r.checked = r.value === app.config.thresholdPreset;
+        });
+        updateTopicPreview(app.config.topicPrefix);
+        el.modalSettings.classList.remove('hidden');
+        el.inputBrokerUrl.focus();
+      }
+
+      function closeSettingsModal() {
+        el.modalSettings.classList.add('hidden');
+      }
+
+      function openResetModal() {
+        el.modalReset.classList.remove('hidden');
+        el.btnCancelReset.focus();
+      }
+
+      function closeResetModal() {
+        el.modalReset.classList.add('hidden');
+      }
+
+      el.btnReconnect.addEventListener('click', connectMqtt);
+      el.btnAlertRetry.addEventListener('click', connectMqtt);
+
+      el.tabChartEnv.addEventListener('click', function () { setChartTab('env'); });
+      el.tabChartLight.addEventListener('click', function () { setChartTab('light'); });
+
+      el.btnTogglePin.addEventListener('click', function () {
+        const hidden = el.inputPin.type === 'password';
+        el.inputPin.type = hidden ? 'text' : 'password';
+        el.btnTogglePin.innerHTML = hidden
+          ? '<i data-lucide="eye-off" class="w-4 h-4"></i>'
+          : '<i data-lucide="eye" class="w-4 h-4"></i>';
+        refreshIcons();
+      });
+
+      el.btnMaintToggle.addEventListener('click', function () {
+        if (app.telemetry.state === 'MAINTENANCE') {
+          dispatchCommand('EXIT');
+        } else {
+          const pin = el.inputPin.value.trim();
+          if (!pin) {
+            showToast('Masukkan PIN maintenance terlebih dahulu.', 'warn');
+            el.inputPin.focus();
+            return;
+          }
+          dispatchCommand('MAINT:' + pin);
+        }
+      });
+
+      el.btnCmdLamp.addEventListener('click', function () { dispatchCommand('LAMP'); });
+      el.btnCmdCal.addEventListener('click', function () { dispatchCommand('CAL'); });
+      el.btnCmdReset.addEventListener('click', openResetModal);
+      el.btnCmdStatus.addEventListener('click', function () { dispatchCommand('STATUS'); });
+
+      el.formCustomCmd.addEventListener('submit', function (e) {
+        e.preventDefault();
+        const val = el.inputCustomCmd.value.trim();
+        if (!val) return;
+        dispatchCommand(val);
+        el.inputCustomCmd.value = '';
+      });
+
+      el.btnExportCsv.addEventListener('click', exportCsv);
+      el.btnClearLog.addEventListener('click', function () {
+        if (app.events.length === 0) return;
+        app.events = [];
+        renderLogs();
+        showToast('Log event dibersihkan.', 'info');
+      });
+
+      el.logFilterBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          app.activeLogFilter = btn.getAttribute('data-filter') || 'all';
+          el.logFilterBtns.forEach(function (other) {
+            const active = other === btn;
+            other.className = active
+              ? 'log-filter-btn px-3 py-1 rounded-full text-xs font-semibold bg-[#1C1F24] text-white border border-[#1C1F24]'
+              : 'log-filter-btn px-3 py-1 rounded-full text-xs font-medium bg-[#FAF8F4] text-[#5C616B] border border-[#E4DDD0] hover:border-[#B47B2B]';
+          });
+          renderLogs();
+        });
+      });
+
+      el.btnOpenSettings.addEventListener('click', openSettingsModal);
+      el.btnCloseSettings.addEventListener('click', closeSettingsModal);
+      el.btnCancelSettings.addEventListener('click', closeSettingsModal);
+      el.inputTopicPrefix.addEventListener('input', function () {
+        updateTopicPreview(el.inputTopicPrefix.value);
+      });
+
+      el.btnResetSettings.addEventListener('click', function () {
+        el.inputBrokerUrl.value = DEFAULT_CONFIG.brokerUrl;
+        el.inputTopicPrefix.value = DEFAULT_CONFIG.topicPrefix;
+        const roomRadio = el.formSettings.querySelector('input[name="preset"][value="room"]');
+        if (roomRadio) roomRadio.checked = true;
+        updateTopicPreview(DEFAULT_CONFIG.topicPrefix);
+      });
+
+      el.formSettings.addEventListener('submit', function (e) {
+        e.preventDefault();
+        const url = el.inputBrokerUrl.value.trim();
+        if (!url.startsWith('wss://')) {
+          showToast('URL broker browser harus diawali wss:// agar aman.', 'warn');
+          return;
+        }
+        const prefix = cleanPrefix(el.inputTopicPrefix.value);
+        const checked = el.formSettings.querySelector('input[name="preset"]:checked');
+        const presetKey = (checked && PRESETS[checked.value]) ? checked.value : 'room';
+
+        app.config = {
+          brokerUrl: url,
+          topicPrefix: prefix,
+          thresholdPreset: presetKey
+        };
+        saveConfig(app.config);
+        closeSettingsModal();
+        renderConnectionHeader();
+        renderTelemetry();
+        connectMqtt();
+      });
+
+      el.btnCancelReset.addEventListener('click', closeResetModal);
+      el.btnConfirmReset.addEventListener('click', function () {
+        closeResetModal();
+        dispatchCommand('RESET');
+      });
+
+      el.modalSettings.addEventListener('click', function (e) {
+        if (e.target === el.modalSettings) closeSettingsModal();
+      });
+      el.modalReset.addEventListener('click', function (e) {
+        if (e.target === el.modalReset) closeResetModal();
+      });
+
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') {
+          closeSettingsModal();
+          closeResetModal();
+        }
+      });
+
+      refreshIcons();
+      renderConnectionHeader();
+      renderTelemetry();
+      renderLogs();
+      initOrRebuildChart();
+      connectMqtt();
+    })();
+  </script>
+</body>
+</html>
